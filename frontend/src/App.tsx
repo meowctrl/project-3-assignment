@@ -1,0 +1,259 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { api } from "./api";
+import type { PantryItem, Recipe, User } from "./types";
+
+type Page = "pantry" | "recipes";
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : "Something went wrong. Please try again.";
+}
+
+export default function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [starting, setStarting] = useState(true);
+  const [page, setPage] = useState<Page>("pantry");
+  const [pantry, setPantry] = useState<PantryItem[]>([]);
+  const [recipes, setRecipes] = useState<Recipe[]>([]);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+
+  useEffect(() => {
+    const token = localStorage.getItem(api.tokenKey);
+    if (!token) {
+      setStarting(false);
+      return;
+    }
+    api.me()
+      .then(setUser)
+      .catch(() => localStorage.removeItem(api.tokenKey))
+      .finally(() => setStarting(false));
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    Promise.all([api.pantry(), api.recipes()])
+      .then(([items, meals]) => {
+        setPantry(items);
+        setRecipes(meals);
+      })
+      .catch((loadError: unknown) => setError(errorText(loadError)));
+  }, [user]);
+
+  async function save(action: () => Promise<unknown>, success: string): Promise<boolean> {
+    setError("");
+    setMessage("");
+    try {
+      await action();
+      const [items, meals] = await Promise.all([api.pantry(), api.recipes()]);
+      setPantry(items);
+      setRecipes(meals);
+      setMessage(success);
+      return true;
+    } catch (actionError) {
+      setError(errorText(actionError));
+      return false;
+    }
+  }
+
+  function signOut() {
+    localStorage.removeItem(api.tokenKey);
+    setUser(null);
+    setPantry([]);
+    setRecipes([]);
+  }
+
+  if (starting) return <main className="loading">Loading your kitchen…</main>;
+  if (!user) return <AuthPage onLogin={(account, token) => {
+    localStorage.setItem(api.tokenKey, token);
+    setUser(account);
+  }} />;
+
+  return (
+    <main className="app">
+      <header className="header">
+        <a className="logo" href="#" onClick={(event) => { event.preventDefault(); setPage("pantry"); }}>Pantry <span>to</span> Plate</a>
+        <div className="account"><span>{user.email}</span><button className="link-button" onClick={signOut}>Sign out</button></div>
+      </header>
+
+      <nav className="tabs" aria-label="Your resources">
+        <button className={page === "pantry" ? "selected" : ""} onClick={() => setPage("pantry")}>My pantry <span>{pantry.length}</span></button>
+        <button className={page === "recipes" ? "selected" : ""} onClick={() => setPage("recipes")}>My recipes <span>{recipes.length}</span></button>
+      </nav>
+
+      <section className="content">
+        <div className="intro">
+          <p className="kicker">YOUR KITCHEN</p>
+          <h1>{page === "pantry" ? "What’s in your pantry?" : "Meals from your ingredients."}</h1>
+          <p>{page === "pantry"
+            ? "Add ingredients you have. Your pantry is private to your account."
+            : "Add a recipe and see which ingredients you already have."}</p>
+        </div>
+        {error && <div className="notice error" role="alert">{error}</div>}
+        {message && <div className="notice success" role="status">{message}</div>}
+
+        {page === "pantry"
+          ? <PantryPage
+              items={pantry}
+              onAdd={(item) => save(() => api.addPantryItem(item), "Ingredient added.")}
+              onDelete={(id) => save(() => api.deletePantryItem(id), "Ingredient removed.")}
+            />
+          : <RecipesPage
+              recipes={recipes}
+              onAdd={(recipe) => save(() => api.addRecipe(recipe), "Recipe added.")}
+              onDelete={(id) => save(() => api.deleteRecipe(id), "Recipe removed.")}
+            />}
+      </section>
+      <footer>Your pantry and recipes are visible only to you.</footer>
+    </main>
+  );
+}
+
+function AuthPage({ onLogin }: { onLogin: (user: User, token: string) => void }) {
+  const [mode, setMode] = useState<"signup" | "login">("signup");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const result = mode === "signup"
+        ? await api.signup(email, password)
+        : await api.login(email, password);
+      onLogin(result.user, result.access_token);
+    } catch (authError) {
+      setError(errorText(authError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="auth-page">
+      <section className="auth-card">
+        <p className="kicker">PANTRY TO PLATE</p>
+        <h1>{mode === "signup" ? "Cook with what you have." : "Welcome back."}</h1>
+        <p className="auth-copy">Create an account to save your pantry and recipes.</p>
+        <form onSubmit={submit}>
+          <label htmlFor="email">Email</label>
+          <input id="email" type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} />
+          <label htmlFor="password">Password <span>(at least 8 characters)</span></label>
+          <input id="password" type="password" autoComplete={mode === "signup" ? "new-password" : "current-password"} minLength={8} maxLength={128} required value={password} onChange={(event) => setPassword(event.target.value)} />
+          {error && <p className="form-error" role="alert">{error}</p>}
+          <button className="primary-button" disabled={busy}>{busy ? "Please wait…" : mode === "signup" ? "Create account" : "Sign in"}</button>
+        </form>
+        <p className="switch-auth">
+          {mode === "signup" ? "Already have an account?" : "Need an account?"}{" "}
+          <button className="link-button" onClick={() => { setError(""); setMode(mode === "signup" ? "login" : "signup"); }}>
+            {mode === "signup" ? "Sign in" : "Sign up"}
+          </button>
+        </p>
+      </section>
+    </main>
+  );
+}
+
+function PantryPage({ items, onAdd, onDelete }: {
+  items: PantryItem[];
+  onAdd: (item: Omit<PantryItem, "id">) => Promise<boolean>;
+  onDelete: (id: number) => Promise<boolean>;
+}) {
+  const [name, setName] = useState("");
+  const [quantity, setQuantity] = useState("1");
+  const [unit, setUnit] = useState("");
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const added = await onAdd({ name: name.trim(), quantity: Number(quantity), unit: unit.trim() });
+    if (added) {
+      setName("");
+      setQuantity("1");
+      setUnit("");
+    }
+  }
+
+  return (
+    <div className="columns">
+      <form className="panel form-panel" onSubmit={submit}>
+        <h2>Add an ingredient</h2>
+        <label htmlFor="ingredient">Name</label>
+        <input id="ingredient" value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. rice" maxLength={100} required />
+        <div className="form-row">
+          <div><label htmlFor="amount">Amount</label><input id="amount" type="number" step="any" min="0.01" value={quantity} onChange={(event) => setQuantity(event.target.value)} required /></div>
+          <div><label htmlFor="unit">Unit (optional)</label><input id="unit" value={unit} onChange={(event) => setUnit(event.target.value)} placeholder="e.g. cup" maxLength={40} /></div>
+        </div>
+        <button className="primary-button">Add to pantry</button>
+      </form>
+      <section className="panel list-panel">
+        <h2>Your ingredients <span className="subtle-count">{items.length}</span></h2>
+        {items.length === 0
+          ? <p className="empty">Your pantry is empty. Add an ingredient to get started.</p>
+          : <ul>{items.map((item) => <li key={item.id}>
+              <span><strong>{item.name}</strong><small>{item.quantity} {item.unit}</small></span>
+              <button className="delete-button" onClick={() => onDelete(item.id)} aria-label={`Remove ${item.name}`}>Remove</button>
+            </li>)}</ul>}
+      </section>
+    </div>
+  );
+}
+
+function RecipesPage({ recipes, onAdd, onDelete }: {
+  recipes: Recipe[];
+  onAdd: (recipe: { name: string; instructions: string; ingredients: { name: string; quantity: number; unit: string }[] }) => Promise<boolean>;
+  onDelete: (id: number) => Promise<boolean>;
+}) {
+  const [name, setName] = useState("");
+  const [ingredientNames, setIngredientNames] = useState("");
+  const [instructions, setInstructions] = useState("");
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const ingredients = ingredientNames.split(",").map((value) => value.trim()).filter(Boolean);
+    if (!ingredients.length) return;
+    const added = await onAdd({
+      name: name.trim(),
+      instructions: instructions.trim(),
+      ingredients: ingredients.map((ingredient) => ({ name: ingredient, quantity: 1, unit: "" })),
+    });
+    if (added) {
+      setName("");
+      setIngredientNames("");
+      setInstructions("");
+    }
+  }
+
+  return (
+    <>
+      <div className="columns">
+        <form className="panel form-panel" onSubmit={submit}>
+          <h2>Add a recipe</h2>
+          <label htmlFor="recipe-name">Name</label>
+          <input id="recipe-name" value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Vegetable rice" maxLength={120} required />
+          <label htmlFor="recipe-ingredients">Ingredients</label>
+          <input id="recipe-ingredients" value={ingredientNames} onChange={(event) => setIngredientNames(event.target.value)} placeholder="rice, beans, tomato" required />
+          <label htmlFor="instructions">Instructions (optional)</label>
+          <textarea id="instructions" value={instructions} onChange={(event) => setInstructions(event.target.value)} rows={3} maxLength={4000} />
+          <button className="primary-button">Save recipe</button>
+          <p className="help-text">Separate ingredients with commas. Each recipe ingredient counts as one unit.</p>
+        </form>
+        <section className="panel list-panel">
+          <h2>Your recipes <span className="subtle-count">{recipes.length}</span></h2>
+          {recipes.length === 0
+            ? <p className="empty">No recipes yet. Add one to get meal matches from your pantry.</p>
+            : <ul className="recipe-list">{recipes.map((recipe) => <li className="recipe" key={recipe.id}>
+                <div className="recipe-title"><strong>{recipe.name}</strong><span className={recipe.missing.length ? "match missing" : "match ready"}>
+                  {recipe.missing.length ? `${recipe.matches}/${recipe.ingredients.length} ingredients` : "Ready to make"}
+                </span></div>
+                <p className="ingredient-text">{recipe.ingredients.map((item) => item.name).join(", ")}</p>
+                {recipe.missing.length > 0 && <p className="missing-text">Still need: {recipe.missing.join(", ")}</p>}
+                {recipe.instructions && <p className="instructions">{recipe.instructions}</p>}
+                <button className="delete-button" onClick={() => onDelete(recipe.id)} aria-label={`Remove ${recipe.name}`}>Remove recipe</button>
+              </li>)}</ul>}
+        </section>
+      </div>
+    </>
+  );
+}
