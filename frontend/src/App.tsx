@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import type { PantryItem, Recipe, User } from "./types";
 
 type Page = "pantry" | "recipes";
@@ -11,6 +11,7 @@ function errorText(error: unknown): string {
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [starting, setStarting] = useState(true);
+  const [startupError, setStartupError] = useState("");
   const [page, setPage] = useState<Page>("pantry");
   const [pantry, setPantry] = useState<PantryItem[]>([]);
   const [recipes, setRecipes] = useState<Recipe[]>([]);
@@ -18,14 +19,14 @@ export default function App() {
   const [message, setMessage] = useState("");
 
   useEffect(() => {
-    const token = localStorage.getItem(api.tokenKey);
-    if (!token) {
-      setStarting(false);
-      return;
-    }
     api.me()
       .then(setUser)
-      .catch(() => localStorage.removeItem(api.tokenKey))
+      .catch((loadError: unknown) => {
+        setUser(null);
+        if (!(loadError instanceof ApiError) || loadError.status !== 401) {
+          setStartupError(errorText(loadError));
+        }
+      })
       .finally(() => setStarting(false));
   }, []);
 
@@ -55,18 +56,21 @@ export default function App() {
     }
   }
 
-  function signOut() {
-    localStorage.removeItem(api.tokenKey);
+  async function signOut() {
+    setError("");
+    try {
+      await api.logout();
+    } catch (logoutError) {
+      setError(errorText(logoutError));
+      return;
+    }
     setUser(null);
     setPantry([]);
     setRecipes([]);
   }
 
   if (starting) return <main className="loading">Loading your kitchen…</main>;
-  if (!user) return <AuthPage onLogin={(account, token) => {
-    localStorage.setItem(api.tokenKey, token);
-    setUser(account);
-  }} />;
+  if (!user) return <AuthPage onLogin={setUser} initialError={startupError} />;
 
   return (
     <main className="app">
@@ -95,6 +99,7 @@ export default function App() {
           ? <PantryPage
               items={pantry}
               onAdd={(item) => save(() => api.addPantryItem(item), "Ingredient added.")}
+              onUpdate={(id, item) => save(() => api.updatePantryItem(id, item), "Ingredient updated.")}
               onDelete={(id) => save(() => api.deletePantryItem(id), "Ingredient removed.")}
             />
           : <RecipesPage
@@ -108,11 +113,11 @@ export default function App() {
   );
 }
 
-function AuthPage({ onLogin }: { onLogin: (user: User, token: string) => void }) {
+function AuthPage({ onLogin, initialError }: { onLogin: (user: User) => void; initialError: string }) {
   const [mode, setMode] = useState<"signup" | "login">("signup");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState(initialError);
   const [busy, setBusy] = useState(false);
 
   async function submit(event: FormEvent) {
@@ -123,7 +128,7 @@ function AuthPage({ onLogin }: { onLogin: (user: User, token: string) => void })
       const result = mode === "signup"
         ? await api.signup(email, password)
         : await api.login(email, password);
-      onLogin(result.user, result.access_token);
+      onLogin(result.user);
     } catch (authError) {
       setError(errorText(authError));
     } finally {
@@ -156,9 +161,10 @@ function AuthPage({ onLogin }: { onLogin: (user: User, token: string) => void })
   );
 }
 
-function PantryPage({ items, onAdd, onDelete }: {
+function PantryPage({ items, onAdd, onUpdate, onDelete }: {
   items: PantryItem[];
   onAdd: (item: Omit<PantryItem, "id">) => Promise<boolean>;
+  onUpdate: (id: number, item: Omit<PantryItem, "id">) => Promise<boolean>;
   onDelete: (id: number) => Promise<boolean>;
 }) {
   const [name, setName] = useState("");
@@ -191,12 +197,51 @@ function PantryPage({ items, onAdd, onDelete }: {
         <h2>Your ingredients <span className="subtle-count">{items.length}</span></h2>
         {items.length === 0
           ? <p className="empty">Your pantry is empty. Add an ingredient to get started.</p>
-          : <ul>{items.map((item) => <li key={item.id}>
-              <span><strong>{item.name}</strong><small>{item.quantity} {item.unit}</small></span>
-              <button className="delete-button" onClick={() => onDelete(item.id)} aria-label={`Remove ${item.name}`}>Remove</button>
-            </li>)}</ul>}
+          : <ul>{items.map((item) => <PantryItemRow key={item.id} item={item} onUpdate={onUpdate} onDelete={onDelete} />)}</ul>}
       </section>
     </div>
+  );
+}
+
+function PantryItemRow({ item, onUpdate, onDelete }: {
+  item: PantryItem;
+  onUpdate: (id: number, item: Omit<PantryItem, "id">) => Promise<boolean>;
+  onDelete: (id: number) => Promise<boolean>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(item.name);
+  const [quantity, setQuantity] = useState(String(item.quantity));
+  const [unit, setUnit] = useState(item.unit);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (await onUpdate(item.id, { name: name.trim(), quantity: Number(quantity), unit: unit.trim() })) {
+      setEditing(false);
+    }
+  }
+
+  return (
+    <li className="pantry-row">
+      <div className="pantry-item">
+        <span><strong>{item.name}</strong><small>{item.quantity} {item.unit}</small></span>
+        {editing && <form className="inline-edit" onSubmit={submit}>
+          <label htmlFor={`edit-name-${item.id}`}>Name</label>
+          <input id={`edit-name-${item.id}`} value={name} onChange={(event) => setName(event.target.value)} maxLength={100} required />
+          <div className="form-row">
+            <div><label htmlFor={`edit-quantity-${item.id}`}>Amount</label><input id={`edit-quantity-${item.id}`} type="number" step="any" min="0.01" value={quantity} onChange={(event) => setQuantity(event.target.value)} required /></div>
+            <div><label htmlFor={`edit-unit-${item.id}`}>Unit</label><input id={`edit-unit-${item.id}`} value={unit} onChange={(event) => setUnit(event.target.value)} maxLength={40} /></div>
+          </div>
+          <div className="row-actions">
+            <button className="primary-button" type="submit">Save</button>
+            <button className="delete-button" type="button" onClick={() => setEditing(false)}>Cancel</button>
+          </div>
+        </form>}
+      </div>
+      {!editing && <div className="row-actions">
+        <button className="delete-button" onClick={() => setEditing(true)} aria-label={`Edit ${item.name}`}>Edit</button>
+        <button className="delete-button" onClick={() => onDelete(item.id)} aria-label={`Remove ${item.name}`}>Remove</button>
+      </div>}
+    </li>
   );
 }
 

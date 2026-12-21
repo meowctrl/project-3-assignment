@@ -52,6 +52,13 @@ label { display: block; margin: 13px 0 6px; font-size: 13px; font-weight: 600; }
 .primary-button:disabled { cursor: wait; opacity: .7; }
 .panel ul { margin: 0; padding: 0; list-style: none; }
 .panel li { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 13px 0; border-top: 1px solid #edf0ea; }
+.panel li.pantry-row { align-items: flex-start; }
+.pantry-item { display: grid; flex: 1; gap: 10px; min-width: 0; }
+.inline-edit { max-width: 360px; }
+.inline-edit .form-row { margin-top: 8px; }
+.row-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 4px; }
+.inline-edit .row-actions { justify-content: flex-end; margin-top: 10px; }
+.inline-edit .primary-button { min-height: 32px; padding: 6px 10px; font-size: 12px; }
 .panel li > span { display: grid; gap: 4px; }
 .panel li strong { font-size: 14px; }
 .panel li small { color: #738076; font-size: 12px; }
