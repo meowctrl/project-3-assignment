@@ -29,3 +29,7 @@ export interface Recipe {
   matches: number;
   missing: string[];
 }
+
+export type RecipeInput = Pick<Recipe, "name" | "instructions"> & {
+  ingredients: Omit<Ingredient, "id">[];
+};

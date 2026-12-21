@@ -1,4 +1,4 @@
-import type { AuthResponse, PantryItem, Recipe, User } from "./types";
+import type { AuthResponse, PantryItem, Recipe, RecipeInput, User } from "./types";
 
 const API_URL = import.meta.env.VITE_API_URL ?? "";
 
@@ -50,9 +50,9 @@ export const api = {
   deletePantryItem: (id: number) =>
     request<void>(`/pantry/${id}`, { method: "DELETE" }),
   recipes: () => request<Recipe[]>("/recipes"),
-  addRecipe: (recipe: { name: string; instructions: string; ingredients: Omit<Recipe["ingredients"][number], "id">[] }) =>
+  addRecipe: (recipe: RecipeInput) =>
     request<Recipe>("/recipes", { method: "POST", body: JSON.stringify(recipe) }),
-  updateRecipe: (id: number, recipe: { name: string; instructions: string; ingredients: Omit<Recipe["ingredients"][number], "id">[] }) =>
+  updateRecipe: (id: number, recipe: RecipeInput) =>
     request<Recipe>(`/recipes/${id}`, { method: "PUT", body: JSON.stringify(recipe) }),
   deleteRecipe: (id: number) =>
     request<void>(`/recipes/${id}`, { method: "DELETE" }),

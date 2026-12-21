@@ -1,4 +1,4 @@
-from flask import Flask, jsonify
+from flask import Flask, g, jsonify
 from flask_cors import CORS
 
 from app.config import (
@@ -47,8 +47,6 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     @app.teardown_appcontext
     def close_database_session(_error: Exception | None = None) -> None:
-        from flask import g
-
         db = g.pop("db", None)
         if db is not None:
             db.close()

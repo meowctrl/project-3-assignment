@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError } from "./api";
-import type { PantryItem, Recipe, User } from "./types";
+import type { PantryItem, Recipe, RecipeInput, User } from "./types";
 
 type Page = "pantry" | "recipes";
 
@@ -17,6 +17,15 @@ export default function App() {
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+
+  function clearSession(message = "") {
+    setUser(null);
+    setPantry([]);
+    setRecipes([]);
+    setError("");
+    setMessage("");
+    setStartupError(message);
+  }
 
   useEffect(() => {
     api.me()
@@ -37,7 +46,13 @@ export default function App() {
         setPantry(items);
         setRecipes(meals);
       })
-      .catch((loadError: unknown) => setError(errorText(loadError)));
+      .catch((loadError: unknown) => {
+        if (loadError instanceof ApiError && loadError.status === 401) {
+          clearSession("Your session expired. Please sign in again.");
+        } else {
+          setError(errorText(loadError));
+        }
+      });
   }, [user]);
 
   async function save(action: () => Promise<unknown>, success: string): Promise<boolean> {
@@ -51,6 +66,10 @@ export default function App() {
       setMessage(success);
       return true;
     } catch (actionError) {
+      if (actionError instanceof ApiError && actionError.status === 401) {
+        clearSession("Your session expired. Please sign in again.");
+        return false;
+      }
       setError(errorText(actionError));
       return false;
     }
@@ -61,16 +80,18 @@ export default function App() {
     try {
       await api.logout();
     } catch (logoutError) {
+      if (logoutError instanceof ApiError && logoutError.status === 401) {
+        clearSession("Your session expired. Please sign in again.");
+        return;
+      }
       setError(errorText(logoutError));
       return;
     }
-    setUser(null);
-    setPantry([]);
-    setRecipes([]);
+    clearSession();
   }
 
   if (starting) return <main className="loading">Loading your kitchen…</main>;
-  if (!user) return <AuthPage onLogin={setUser} initialError={startupError} />;
+  if (!user) return <AuthPage onLogin={(account) => { setStartupError(""); setUser(account); }} initialError={startupError} />;
 
   return (
     <main className="app">
@@ -105,6 +126,7 @@ export default function App() {
           : <RecipesPage
               recipes={recipes}
               onAdd={(recipe) => save(() => api.addRecipe(recipe), "Recipe added.")}
+              onUpdate={(id, recipe) => save(() => api.updateRecipe(id, recipe), "Recipe updated.")}
               onDelete={(id) => save(() => api.deleteRecipe(id), "Recipe removed.")}
             />}
       </section>
@@ -245,60 +267,82 @@ function PantryItemRow({ item, onUpdate, onDelete }: {
   );
 }
 
-function RecipesPage({ recipes, onAdd, onDelete }: {
+function RecipesPage({ recipes, onAdd, onUpdate, onDelete }: {
   recipes: Recipe[];
-  onAdd: (recipe: { name: string; instructions: string; ingredients: { name: string; quantity: number; unit: string }[] }) => Promise<boolean>;
+  onAdd: (recipe: RecipeInput) => Promise<boolean>;
+  onUpdate: (id: number, recipe: RecipeInput) => Promise<boolean>;
   onDelete: (id: number) => Promise<boolean>;
 }) {
   const [name, setName] = useState("");
   const [ingredientNames, setIngredientNames] = useState("");
   const [instructions, setInstructions] = useState("");
+  const [editingId, setEditingId] = useState<number | null>(null);
+
+  function startEditing(recipe: Recipe) {
+    setEditingId(recipe.id);
+    setName(recipe.name);
+    setInstructions(recipe.instructions);
+    setIngredientNames(recipe.ingredients.map((ingredient) => ingredient.name).join(", "));
+  }
+
+  function cancelEditing() {
+    setEditingId(null);
+    setName("");
+    setIngredientNames("");
+    setInstructions("");
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     const ingredients = ingredientNames.split(",").map((value) => value.trim()).filter(Boolean);
     if (!ingredients.length) return;
-    const added = await onAdd({
+    const recipe = {
       name: name.trim(),
       instructions: instructions.trim(),
       ingredients: ingredients.map((ingredient) => ({ name: ingredient, quantity: 1, unit: "" })),
-    });
-    if (added) {
-      setName("");
-      setIngredientNames("");
-      setInstructions("");
-    }
+    };
+    const saved = editingId === null
+      ? await onAdd(recipe)
+      : await onUpdate(editingId, recipe);
+    if (saved) cancelEditing();
   }
 
   return (
-    <>
-      <div className="columns">
-        <form className="panel form-panel" onSubmit={submit}>
-          <h2>Add a recipe</h2>
-          <label htmlFor="recipe-name">Name</label>
-          <input id="recipe-name" value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Vegetable rice" maxLength={120} required />
-          <label htmlFor="recipe-ingredients">Ingredients</label>
-          <input id="recipe-ingredients" value={ingredientNames} onChange={(event) => setIngredientNames(event.target.value)} placeholder="rice, beans, tomato" required />
-          <label htmlFor="instructions">Instructions (optional)</label>
-          <textarea id="instructions" value={instructions} onChange={(event) => setInstructions(event.target.value)} rows={3} maxLength={4000} />
-          <button className="primary-button">Save recipe</button>
-          <p className="help-text">Separate ingredients with commas. Each recipe ingredient counts as one unit.</p>
-        </form>
-        <section className="panel list-panel">
-          <h2>Your recipes <span className="subtle-count">{recipes.length}</span></h2>
-          {recipes.length === 0
-            ? <p className="empty">No recipes yet. Add one to get meal matches from your pantry.</p>
-            : <ul className="recipe-list">{recipes.map((recipe) => <li className="recipe" key={recipe.id}>
-                <div className="recipe-title"><strong>{recipe.name}</strong><span className={recipe.missing.length ? "match missing" : "match ready"}>
+    <div className="columns">
+      <form className="panel form-panel" onSubmit={submit}>
+        <h2>{editingId === null ? "Add a recipe" : "Edit recipe"}</h2>
+        <label htmlFor="recipe-name">Name</label>
+        <input id="recipe-name" value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Vegetable rice" maxLength={120} required />
+        <label htmlFor="recipe-ingredients">Ingredients</label>
+        <input id="recipe-ingredients" value={ingredientNames} onChange={(event) => setIngredientNames(event.target.value)} placeholder="rice, beans, tomato" required />
+        <label htmlFor="instructions">Instructions (optional)</label>
+        <textarea id="instructions" value={instructions} onChange={(event) => setInstructions(event.target.value)} rows={3} maxLength={4000} />
+        <div className="row-actions recipe-form-actions">
+          <button className="primary-button">{editingId === null ? "Save recipe" : "Update recipe"}</button>
+          {editingId !== null && <button className="delete-button" type="button" onClick={cancelEditing}>Cancel</button>}
+        </div>
+        <p className="help-text">Separate ingredients with commas. Each recipe ingredient counts as one unit.</p>
+      </form>
+      <section className="panel list-panel">
+        <h2>Your recipes <span className="subtle-count">{recipes.length}</span></h2>
+        {recipes.length === 0
+          ? <p className="empty">No recipes yet. Add one to get meal matches from your pantry.</p>
+          : <ul className="recipe-list">{recipes.map((recipe) => <li className="recipe" key={recipe.id}>
+              <div className="recipe-title">
+                <strong>{recipe.name}</strong>
+                <span className={recipe.missing.length ? "match missing" : "match ready"}>
                   {recipe.missing.length ? `${recipe.matches}/${recipe.ingredients.length} ingredients` : "Ready to make"}
-                </span></div>
-                <p className="ingredient-text">{recipe.ingredients.map((item) => item.name).join(", ")}</p>
-                {recipe.missing.length > 0 && <p className="missing-text">Still need: {recipe.missing.join(", ")}</p>}
-                {recipe.instructions && <p className="instructions">{recipe.instructions}</p>}
-                <button className="delete-button" onClick={() => onDelete(recipe.id)} aria-label={`Remove ${recipe.name}`}>Remove recipe</button>
-              </li>)}</ul>}
-        </section>
-      </div>
-    </>
+                </span>
+              </div>
+              <p className="ingredient-text">{recipe.ingredients.map((item) => item.name).join(", ")}</p>
+              {recipe.missing.length > 0 && <p className="missing-text">Still need: {recipe.missing.join(", ")}</p>}
+              {recipe.instructions && <p className="instructions">{recipe.instructions}</p>}
+              <div className="row-actions recipe-actions">
+                <button className="link-button" onClick={() => startEditing(recipe)} aria-label={`Edit ${recipe.name}`}>Edit</button>
+                <button className="delete-button" onClick={() => onDelete(recipe.id)} aria-label={`Remove ${recipe.name}`}>Remove</button>
+              </div>
+            </li>)}</ul>}
+      </section>
+    </div>
   );
 }

@@ -46,6 +46,8 @@ label { display: block; margin: 13px 0 6px; font-size: 13px; font-weight: 600; }
 .panel { padding: 20px; border: 1px solid #e2e7df; border-radius: 9px; background: #fff; }
 .panel h2 { display: flex; justify-content: space-between; gap: 10px; align-items: center; margin: 0 0 15px; font-size: 16px; }
 .form-panel .primary-button { width: 100%; margin-top: 16px; }
+.form-panel .recipe-form-actions .primary-button { width: auto; }
+.recipe-form-actions .delete-button { margin-top: 16px; }
 .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .primary-button { min-height: 40px; padding: 10px 14px; border: 0; border-radius: 6px; background: #286344; color: #fff; font-weight: 700; }
 .primary-button:hover:not(:disabled) { background: #1d5035; }
@@ -75,7 +77,7 @@ label { display: block; margin: 13px 0 6px; font-size: 13px; font-weight: 600; }
 .ingredient-text { margin: 8px 0; }
 .missing-text { margin: 0 0 8px; color: #826526; }
 .instructions { margin: 8px 0; white-space: pre-line; }
-.recipe-list .delete-button { padding-left: 0; }
+.recipe-actions { margin-top: 10px; }
 .help-text { margin: 10px 0 0; }
 .notice { margin: 0 0 14px; padding: 10px 12px; border-radius: 6px; font-size: 13px; }
 .notice.error, .form-error { background: #faeeec; color: #8e433b; }

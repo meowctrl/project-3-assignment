@@ -1,9 +1,9 @@
 from functools import wraps
-from typing import Callable
+from typing import Callable, TypeVar
 
 import jwt
-from flask import Blueprint, current_app, g, jsonify, make_response, request
-from pydantic import ValidationError
+from flask import Blueprint, abort, current_app, g, jsonify, make_response, request
+from pydantic import BaseModel, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
@@ -22,6 +22,7 @@ from app.security import ALGORITHM, create_access_token, hash_password, verify_p
 
 api = Blueprint("api", __name__, url_prefix="/api")
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+SchemaT = TypeVar("SchemaT", bound=BaseModel)
 
 
 def get_db() -> Session:
@@ -34,12 +35,17 @@ def error(detail: str, status: int):
     return jsonify(detail=detail), status
 
 
-def validate(schema):
+def validate(schema: type[SchemaT]) -> SchemaT:
     try:
         return schema.model_validate(request.get_json(silent=True))
     except ValidationError as exc:
         message = exc.errors()[0].get("msg", "Invalid request data.")
-        return error(message.removeprefix("Value error, "), 422)
+        abort(422, description=message.removeprefix("Value error, "))
+
+
+@api.errorhandler(422)
+def invalid_input(exc):
+    return error(exc.description, 422)
 
 
 def authenticated(view: Callable):
@@ -114,8 +120,6 @@ def recipe_json(recipe: Recipe, stock: dict[tuple[str, str], float] | None = Non
 @api.post("/auth/signup")
 def signup():
     data = validate(Credentials)
-    if isinstance(data, tuple):
-        return data
     db = get_db()
     user = User(email=data.email, password_hash=hash_password(data.password))
     db.add(user)
@@ -132,8 +136,6 @@ def signup():
 @api.post("/auth/login")
 def login():
     data = validate(Credentials)
-    if isinstance(data, tuple):
-        return data
     user = get_db().scalar(select(User).where(User.email == data.email))
     if user is None or not verify_password(data.password, user.password_hash):
         return error("Email or password is incorrect.", 401)
@@ -175,8 +177,6 @@ def list_pantry():
 @authenticated
 def add_pantry_item():
     data = validate(PantryItemInput)
-    if isinstance(data, tuple):
-        return data
     db = get_db()
     existing = db.scalar(
         select(PantryItem).where(
@@ -206,8 +206,6 @@ def add_pantry_item():
 @authenticated
 def update_pantry_item(item_id: int):
     data = validate(PantryItemInput)
-    if isinstance(data, tuple):
-        return data
     db = get_db()
     item = db.scalar(
         select(PantryItem).where(
@@ -273,8 +271,6 @@ def list_recipes():
 @authenticated
 def add_recipe():
     data = validate(RecipeInput)
-    if isinstance(data, tuple):
-        return data
     recipe = Recipe(
         owner_id=g.current_user.id,
         name=data.name,
@@ -292,8 +288,6 @@ def add_recipe():
 @authenticated
 def update_recipe(recipe_id: int):
     data = validate(RecipeInput)
-    if isinstance(data, tuple):
-        return data
     db = get_db()
     recipe = db.scalar(
         select(Recipe)

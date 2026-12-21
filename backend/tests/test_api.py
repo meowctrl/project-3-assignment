@@ -1,6 +1,10 @@
+from datetime import datetime, timedelta, timezone
+
+import jwt
 import pytest
 
 from app.main import create_app
+from app.security import ALGORITHM
 
 
 WRITE_HEADERS = {"X-Requested-With": "XMLHttpRequest"}
@@ -46,6 +50,17 @@ def test_authentication_cookie_and_logout(client):
     assert login.status_code == 200
     assert login.json["user"]["email"] == "alice@example.com"
     assert client.post("/api/auth/logout", headers=WRITE_HEADERS).status_code == 204
+    assert client.get("/api/auth/me").status_code == 401
+
+
+def test_expired_access_cookie_is_rejected(client):
+    signup(client, "alice@example.com")
+    expired_token = jwt.encode(
+        {"sub": "1", "exp": datetime.now(timezone.utc) - timedelta(minutes=1)},
+        "test-key-not-for-production-32-characters",
+        algorithm=ALGORITHM,
+    )
+    client.set_cookie("access_token", expired_token, path="/api")
     assert client.get("/api/auth/me").status_code == 401
 
 

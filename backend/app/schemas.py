@@ -28,12 +28,6 @@ class UserRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class TokenRead(BaseModel):
-    access_token: str
-    token_type: str = "bearer"
-    user: UserRead
-
-
 class PantryItemInput(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     quantity: float = Field(default=1, gt=0, le=100000)
@@ -56,26 +50,8 @@ class PantryItemRead(PantryItemInput):
     model_config = ConfigDict(from_attributes=True)
 
 
-class IngredientInput(BaseModel):
-    name: str = Field(min_length=1, max_length=100)
-    quantity: float = Field(default=1, gt=0, le=100000)
-    unit: str = Field(default="", max_length=40)
-
-    @field_validator("name", "unit")
-    @classmethod
-    def trim_text(cls, value: str) -> str:
-        return value.strip()
-
-    @field_validator("name")
-    @classmethod
-    def require_name(cls, value: str) -> str:
-        return clean_name(value)
-
-
-class IngredientRead(IngredientInput):
-    id: int
-
-    model_config = ConfigDict(from_attributes=True)
+IngredientInput = PantryItemInput
+IngredientRead = PantryItemRead
 
 
 class RecipeInput(BaseModel):
